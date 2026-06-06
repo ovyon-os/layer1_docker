@@ -1,0 +1,26 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "enabledManagers": ["custom.regex"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "fileMatch": ["^Dockerfile$"],
+      "matchStrings": [
+        "BUILD_FROM=(?<image>ghcr\\.io/ovyon/base-python:(?<pythonVersion>[0-9\\.]+)-(?<alpineVersion>alpine[0-9\\.]+))-(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "ovyon/docker-base"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchDatasources": ["github-releases"],
+      "matchDepNames": ["ovyon/docker-base"],
+      "groupName": "docker-base",
+      "commitMessageTopic": "ovyon/docker-base image",
+      "commitMessageExtra": "to {{newVersion}}",
+      "versioning": "pep440",
+      "minimumReleaseAge": "1 hour"
+    }
+  ]
+}

@@ -1,0 +1,119 @@
+name: Build base images
+
+on:
+  pull_request:
+    branches: ["master"]
+  push:
+    branches: ["master"]
+    paths:
+      - ".github/workflows/builder.yml"
+      - "Dockerfile"
+      - "patches/**"
+      - "requirements.txt"
+      - "rootfs/**"
+  release:
+    types: ["published"]
+
+env:
+  ARCHITECTURES: '["amd64", "aarch64"]'
+  BUILD_TYPE: generic
+  IMAGE_NAME: OvyonOS-base
+
+permissions:
+  contents: read
+
+jobs:
+  init:
+    name: Initialize build
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          fetch-depth: 0
+
+      - name: Get version
+        id: version
+        uses: ovyon/actions/helpers/version@master
+        with:
+          type: ${{ env.BUILD_TYPE }}
+
+      - name: Get build matrix
+        id: matrix
+        uses: ovyon/builder/actions/prepare-multi-arch-matrix@62a1597b84b3461abad9816d9cd92862a2b542c3 # 2026.03.2
+        with:
+          architectures: ${{ env.ARCHITECTURES }}
+          image-name: ${{ env.IMAGE_NAME }}
+
+  build:
+    name: Build ${{ matrix.arch }} base image
+    needs: init
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.init.outputs.matrix) }}
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Check if requirements or workflow has changed
+        uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 # v47
+        if: github.event_name != 'release'
+        id: wheels_deps_changed
+        with:
+          files: |
+            requirements.txt
+            .github/workflows/builder.yml
+
+      - name: Build wheels cp314
+        uses: ovyon/wheels@2025.12.0
+        if: github.event_name == 'release' || steps.wheels_deps_changed.outputs.any_changed == 'true'
+        with:
+          tag: musllinux_1_2
+          abi: cp314
+          arch: ${{ matrix.arch }}
+          wheels-key: ${{ secrets.WHEELS_KEY }}
+          apk: "mariadb-dev;postgresql-dev;libffi-dev"
+          requirements: "requirements.txt"
+
+      - name: Build base image
+        uses: ovyon/builder/actions/build-image@62a1597b84b3461abad9816d9cd92862a2b542c3 # 2026.03.2
+        with:
+          arch: ${{ matrix.arch }}
+          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
+          cosign-base-identity: 'https://github.com/ovyon/docker-base/.*'
+          cosign-base-verify: ghcr.io/ovyon/base-python:3.14-alpine3.22
+          image: ${{ matrix.image }}
+          image-tags: |
+            ${{ needs.init.outputs.version }}
+            latest
+          push: ${{ github.event_name == 'release' }}
+          version: ${{ needs.init.outputs.version }}
+
+  manifest:
+    name: Publish multi-arch manifest
+    needs: [init, build]
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      packages: write
+    steps:
+      - name: Publish multi-arch manifest
+        uses: ovyon/builder/actions/publish-multi-arch-manifest@62a1597b84b3461abad9816d9cd92862a2b542c3 # 2026.03.2
+        with:
+          architectures: ${{ env.ARCHITECTURES }}
+          container-registry-password: ${{ secrets.GITHUB_TOKEN }}
+          image-name: ${{ env.IMAGE_NAME }}
+          image-tags: |
+            ${{ needs.init.outputs.version }}
+            latest
